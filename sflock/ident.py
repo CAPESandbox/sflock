@@ -552,6 +552,32 @@ def wsh_script(f):
     return any(marker in f.scan_buffer for marker in WSH_MARKERS)
 
 
+# Bun and Deno globals and module imports, which Node lacks:
+# (runtime, literal, global API pattern, literal, import pattern).
+bun_deno_patterns = (
+    ("bun", b"Bun.", re.compile(rb"\bBun\.(\w+)"), b"bun", re.compile(rb"(?:require\s*\(|from\s+)['\"]bun(?::\w+)?['\"]")),
+    ("deno", b"Deno.", re.compile(rb"\bDeno\.(\w+)"), b"jsr:", re.compile(rb"['\"]jsr:")),
+)
+# Libraries that run anywhere check for the runtime with these.
+bun_deno_feature_checks = {b"version", b"build"}
+
+
+def bun_deno(f):
+    buf = f.scan_buffer
+    if not buf or b"\x00" in buf[:4096]:
+        return
+
+    # Two different APIs, or an import of a runtime module.
+    for runtime, api_literal, api, import_literal, imports in bun_deno_patterns:
+        score = 0
+        if api_literal in buf:
+            score += len(set(api.findall(buf)) - bun_deno_feature_checks)
+        if import_literal in buf and imports.search(buf):
+            score += 2
+        if score >= 2:
+            return runtime
+
+
 def nodejs(f):
     buf = f.scan_buffer
     if not buf or b"\x00" in buf[:4096]:
@@ -923,6 +949,10 @@ def identify(f, check_shellcode: bool = False):
         for package, extensions in file_extensions.items():
             if f.filename.endswith(extensions) and not f.header.startswith(b"MZ"):
                 # .jse is encoded JScript, which only wscript can run.
+                if package in ("js", "nodejs") and not f.filename.endswith(b".jse"):
+                    runtime = bun_deno(f)
+                    if runtime:
+                        return runtime
                 if package == "js" and f.filename.endswith(b".js") and nodejs(f):
                     return "nodejs"
                 return package
@@ -980,6 +1010,7 @@ identifiers = [
     hta,
     autoit,
     powershell,
+    bun_deno,
     nodejs,
     javascript,
     visualbasic,

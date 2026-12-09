@@ -257,6 +257,32 @@ JSCRIPT_HIDDEN_UMD = b"""(function (global) {
 """
 
 
+BUN_JS = b"""const p = Bun.spawn(['cmd', '/c', 'whoami']);
+await Bun.write('out.txt', await new Response(p.stdout).text());
+"""
+
+DENO_TS = b"""const cmd: Deno.Command = new Deno.Command('cmd', { args: ['/c', 'whoami'] });
+await Deno.writeTextFile('out.txt', new TextDecoder().decode((await cmd.output()).stdout));
+"""
+
+
+def test_identify_bun_deno():
+    assert identify(File(contents=BUN_JS, filename=b"a.js")) == "bun"
+    assert identify(File(contents=BUN_JS, filename=b"a.mjs")) == "bun"
+    assert identify(File(contents=BUN_JS)) == "bun"
+    assert identify(File(contents=b"import { $ } from 'bun'; await $`whoami`; Bun.exit(0);")) == "bun"
+    assert identify(File(contents=DENO_TS, filename=b"a.ts")) == "deno"
+    assert identify(File(contents=DENO_TS, filename=b"a.js")) == "deno"
+    assert identify(File(contents=b"import x from 'jsr:@std/fs'; Deno.exit(0);")) == "deno"
+    # A Node library that only feature-checks for the other runtimes.
+    detect = (
+        b"if (typeof Deno !== 'undefined') p = [Deno.build.os, Deno.build.arch, Deno.version.deno];\n"
+        b"if (typeof Bun !== 'undefined') p = [Bun.version];\n"
+    )
+    assert identify(File(contents=detect + NODE_JS, filename=b"a.js")) == "nodejs"
+    assert identify(File(contents=detect + NODE_JS)) == "nodejs"
+
+
 def test_identify_jscript_not_nodejs():
     for sample in (JSCRIPT_REGEX_EXEC, JSCRIPT_GETOBJECT, JSCRIPT_HIDDEN_EXEC, JSCRIPT_HIDDEN_UMD):
         assert identify(File(contents=sample, filename=b"a.js")) == "js"
