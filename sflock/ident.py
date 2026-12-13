@@ -96,6 +96,7 @@ file_extensions = OrderedDict(
         # ("msg", (b".msg",, b".rpmsg")),
         # ("eml", (b".eml", b".ics")),
         ("js", (b".js", b".jse")),
+        ("nodejs", (b".mjs", b".cjs")),
         ("ie", (b".url")),
         ("html", (b"html")),  # b".htm")),
         ("xps", (b".xps",)),
@@ -486,8 +487,20 @@ nodejs_patterns = {
     "Explicit Directives (Highest Confidence)": [
         # Catches #!/usr/bin/env node
         ((b"node",), rb"^#!.*\bnode\b"),
-        # Catches import ... from 'node:fs'
-        ((b"node:",), rb"['\"]node:[a-zA-Z\/]+['\"]"),
+        # Catches import ... from 'node:fs' or 'node:child_process'
+        ((b"node:",), rb"['\"]node:[a-zA-Z_\/]+['\"]"),
+    ],
+
+    "Module Imports": [
+        # Catches require('child_process') OR from 'child_process'
+        ((b"child_process",), rb"(?:require\s*\(|from\s+)['\"]child_process['\"]"),
+        # Catches require('fs'), require('fs/promises'), from 'fs', etc.
+        ((b"'fs", b'"fs', b"'path", b'"path'), rb"(?:require\s*\(|from\s+)['\"](fs|fs\/promises|path)['\"]"),
+        # Catches require('net'), require('os'), require('dgram'), etc.
+        (
+            (b"'net", b'"net', b"'os", b'"os', b"'dgram", b'"dgram', b"'dns", b'"dns', b"'tls", b'"tls', b"'http", b'"http'),
+            rb"(?:require\s*\(|from\s+)['\"](net|os|dgram|dns|tls|http|https)['\"]",
+        ),
     ],
 
     "Core Globals": [
@@ -501,28 +514,21 @@ nodejs_patterns = {
     ],
 
     "System Execution (Critical)": [
-        # Catches require('child_process') OR from 'child_process'
-        ((b"child_process",), rb"(?:require\s*\(|from\s+)['\"]child_process['\"]"),
-        ((b"spawn(",), rb"\bspawn\("),
-        ((b"exec(",), rb"\bexec\("),
-        ((b"execSync(",), rb"\bexecSync\("),
-        ((b"fork(",), rb"\bfork\("),
+        # Bare calls only (destructured from child_process): a member call
+        # such as JScript's regex.exec( says nothing about Node.
+        ((b"spawn(",), rb"(?<![.\w$])spawn\("),
+        ((b"exec(",), rb"(?<![.\w$])exec\("),
+        ((b"execSync(",), rb"(?<![.\w$])execSync\("),
+        ((b"fork(",), rb"(?<![.\w$])fork\("),
     ],
 
     "File System Access": [
-        # Catches require('fs'), require('fs/promises'), from 'fs', etc.
-        ((b"'fs", b'"fs', b"'path", b'"path'), rb"(?:require\s*\(|from\s+)['\"](fs|fs\/promises|path)['\"]"),
         ((b"fs.readFile",), rb"\bfs\.readFile"),
         ((b"fs.writeFile",), rb"\bfs\.writeFile"),
         ((b"fs.promises.",), rb"\bfs\.promises\."),
     ],
 
     "Networking & OS": [
-        # Catches require('net'), require('os'), require('dgram'), etc.
-        (
-            (b"'net", b'"net', b"'os", b'"os', b"'dgram", b'"dgram', b"'dns", b'"dns', b"'tls", b'"tls', b"'http", b'"http'),
-            rb"(?:require\s*\(|from\s+)['\"](net|os|dgram|dns|tls|http|https)['\"]",
-        ),
         ((b"net.createServer",), rb"\bnet\.createServer"),
         ((b"net.connect",), rb"\bnet\.connect"),
         ((b"os.cpus",), rb"\bos\.cpus"),
@@ -536,63 +542,154 @@ nodejs_patterns = {
         ((b"exports.",), rb"\bexports\.\w+\s*="),
     ],
 }
+# Categories whose match immediately identifies Node.js without a second API hit.
+_NODEJS_DECISIVE_CATEGORIES = frozenset({"Explicit Directives (Highest Confidence)", "Module Imports"})
+
 nodejs_compiled_patterns = {}
 for category, patterns in nodejs_patterns.items():
     nodejs_compiled_patterns[category] = [(literals, re.compile(p)) for literals, p in patterns]
 
-def nodejs(f):
-    analysis = javascript_runtime_analyze(f)
-    if analysis and analysis.get("target_environment") == "NodeJS" and analysis.get("confidence") in ("High", "Moderate"):
-        return "nodejs"
+# Windows Script Host objects. Node.js has none of them, so a script using
+# them needs wscript/cscript unless it loads Node modules (see nodejs()).
+WSH_MARKERS = (b"WScript.", b"GetObject(")
+_WSH_ACTIVEX_RE = re.compile(rb"\bActiveXObject\s*\(")
 
+
+def wsh_script(f):
     buf = f.scan_buffer
-    if not buf:
+    return any(marker in buf for marker in WSH_MARKERS) or (
+        b"ActiveXObject" in buf and _WSH_ACTIVEX_RE.search(buf) is not None
+    )
+
+
+_JS_SHEBANG_RE = re.compile(rb"^#!\s*(?:\S+/env\s+(?:-\S+\s+)*)?(?:\S*/)?(bun|deno|node)\b")
+_JS_SHEBANG_RUNTIMES = {b"bun": "bun", b"deno": "deno", b"node": "nodejs"}
+
+
+def _js_shebang(buf):
+    if not buf.startswith(b"#!"):
+        return None
+    match = _JS_SHEBANG_RE.match(buf.split(b"\n", 1)[0][:256])
+    if match:
+        return _JS_SHEBANG_RUNTIMES[match.group(1)]
+    return None
+
+
+# Bun and Deno globals and module imports, which Node lacks:
+# (runtime, literal, global API pattern, literal, import pattern).
+bun_deno_patterns = (
+    (
+        "bun",
+        b"Bun.",
+        re.compile(rb"(?:(?<![.\w$])|(?<=\bglobalThis\.))Bun\.(\w+)"),
+        b"bun",
+        re.compile(rb"(?:require\s*\(|\bimport\s*\(|\b(?:import|from)\s*)['\"]bun(?::\w+)?['\"]"),
+    ),
+    (
+        "deno",
+        b"Deno.",
+        re.compile(rb"(?:(?<![.\w$])|(?<=\bglobalThis\.))Deno\.(\w+)"),
+        b"jsr:",
+        re.compile(rb"(?:\bimport\s*\(|\b(?:import|from)\s*)['\"]jsr:[^'\"\s]+['\"]"),
+    ),
+)
+# Libraries that run anywhere check for the runtime or read basic host info with these.
+bun_deno_feature_checks = {
+    b"version",
+    b"build",
+    b"revision",
+    b"noColor",
+    b"env",
+    b"args",
+    b"argv",
+    b"stdout",
+    b"stderr",
+    b"stdin",
+    b"cwd",
+    b"pid",
+    b"main",
+}
+
+
+def bun_deno(f):
+    buf = f.scan_buffer
+    if not buf or b"\x00" in buf[:4096]:
         return
 
-    count = 0
-    for pattern_list in nodejs_compiled_patterns.values():
+    shebang = _js_shebang(buf)
+    if shebang == "nodejs":
+        return
+    if shebang:
+        return shebang
+
+    # Two different APIs, or an import of a runtime module.
+    for runtime, api_literal, api, import_literal, imports in bun_deno_patterns:
+        score = 0
+        if api_literal in buf:
+            score += len(set(api.findall(buf)) - bun_deno_feature_checks)
+        if import_literal in buf and imports.search(buf):
+            score += 2
+        if score >= 2:
+            return runtime
+
+
+def nodejs(f):
+    buf = f.scan_buffer
+    if not buf or b"\x00" in buf[:4096]:
+        return
+
+    # Loading a Node module (node shebang, node: specifier, require/import of
+    # a builtin) settles it: JScript can't, even a Node dropper carrying a WSH
+    # payload as a string. Otherwise two other Node APIs are needed - a JScript
+    # helper named exec( or a UMD global. wrapper alone is not Node - and no
+    # WSH objects.
+    wsh = wsh_script(f)
+    apis = 0
+    for category, pattern_list in nodejs_compiled_patterns.items():
+        decisive = category in _NODEJS_DECISIVE_CATEGORIES
         for literals, pattern in pattern_list:
-            if not any(literal in buf for literal in literals):
+            if not any(literal in buf for literal in literals) or not pattern.search(buf):
                 continue
-            if pattern.search(buf):
-                count += 1
-                if count >= 3:
-                    return "nodejs"
+            if decisive:
+                return "nodejs"
+            apis += 1
+            if apis >= 2 and not wsh:
+                return "nodejs"
 
 
 browser_patterns = {
     "DOM": [
-        ((b"window",), rb"window"),
-        ((b"document",), rb"document"),
-        ((b"navigator",), rb"navigator"),
-        ((b"screen",), rb"screen"),
-        ((b"location.",), rb"location\.(?:href|hostname|search)"),
+        ((b"window",), rb"\bwindow\b"),
+        ((b"document",), rb"\bdocument\b"),
+        ((b"navigator",), rb"\bnavigator\b"),
+        ((b"screen",), rb"\bscreen\b"),
+        ((b"location.",), rb"\blocation\.(?:href|hostname|search)\b"),
     ],
     "APIs": [
-        ((b"XMLHttpRequest",), rb"XMLHttpRequest"),
-        ((b"fetch",), rb"fetch"),
-        ((b"localStorage",), rb"localStorage"),
-        ((b"sessionStorage",), rb"sessionStorage"),
-        ((b"AudioContext",), rb"AudioContext"),
-        ((b"webkitAudioContext",), rb"webkitAudioContext"),
-        ((b"HTMLCanvasElement",), rb"HTMLCanvasElement"),
-        ((b"Notification",), rb"Notification"),
-        ((b"addEventListener",), rb"addEventListener"),
-        ((b"querySelector",), rb"querySelector"),
-        ((b"createElement",), rb"createElement"),
-        ((b"appendChild",), rb"appendChild"),
-        ((b"postMessage",), rb"postMessage"),
-        ((b"srcdoc",), rb"srcdoc"),
-        ((b"execCommand",), rb"execCommand"),
-        ((b"cookie",), rb"cookie"),
-        ((b"history",), rb"history"),
+        ((b"XMLHttpRequest",), rb"\bXMLHttpRequest\b"),
+        ((b"fetch",), rb"\bfetch\b"),
+        ((b"localStorage",), rb"\blocalStorage\b"),
+        ((b"sessionStorage",), rb"\bsessionStorage\b"),
+        ((b"AudioContext",), rb"\bAudioContext\b"),
+        ((b"webkitAudioContext",), rb"\bwebkitAudioContext\b"),
+        ((b"HTMLCanvasElement",), rb"\bHTMLCanvasElement\b"),
+        ((b"Notification",), rb"\bNotification\b"),
+        ((b"addEventListener",), rb"\baddEventListener\b"),
+        ((b"querySelector",), rb"\bquerySelector\b"),
+        ((b"createElement",), rb"\bcreateElement\b"),
+        ((b"appendChild",), rb"\bappendChild\b"),
+        ((b"postMessage",), rb"\bpostMessage\b"),
+        ((b"srcdoc",), rb"\bsrcdoc\b"),
+        ((b"execCommand",), rb"\bexecCommand\b"),
+        ((b"cookie",), rb"\bcookie\b"),
+        ((b"history",), rb"\bhistory\b"),
     ]
 }
 
 wsh_patterns = {
     "WSH": [
-        ((b"WScript",), rb"WScript"),
-        ((b"ActiveXObject",), rb"ActiveXObject"),
+        ((b"WScript",), rb"\bWScript\b"),
+        ((b"ActiveXObject",), rb"\bActiveXObject\b"),
         ((b"CreateObject",), rb"WScript\.CreateObject"),
         ((b"Shell",), rb"WScript\.Shell"),
         ((b"FileSystemObject",), rb"Scripting\.FileSystemObject"),
@@ -630,11 +727,12 @@ obfuscation_compiled_patterns = {}
 for category, patterns in obfuscation_patterns.items():
     obfuscation_compiled_patterns[category] = [(literals, re.compile(p, re.IGNORECASE)) for literals, p in patterns]
 
-def javascript_runtime_analyze(f):
+def javascript_runtime_analyze(f, include_browser=True):
     buf = f.scan_buffer
     if not buf:
         return {}
 
+    buf_lower = buf.lower()
     scores = {"Browser": 0, "NodeJS": 0, "WSH": 0}
 
     # 1. NodeJS score
@@ -647,20 +745,21 @@ def javascript_runtime_analyze(f):
                 scores["NodeJS"] += len(matches)
 
     # 2. Browser score
-    for category, pattern_list in browser_compiled_patterns.items():
-        for literals, pattern in pattern_list:
-            # We lowercase the buffer for literals if we are case-insensitive, but it's okay standard literals are case matching mostly
-            # wait, pattern is ignorecase, we can just check ignorecase literals
-            if not any(literal.lower() in buf.lower() for literal in literals):
-                continue
-            matches = pattern.findall(buf)
-            if matches:
-                scores["Browser"] += len(matches)
+    if include_browser:
+        for category, pattern_list in browser_compiled_patterns.items():
+            for literals, pattern in pattern_list:
+                # We lowercase the buffer for literals if we are case-insensitive, but it's okay standard literals are case matching mostly
+                # wait, pattern is ignorecase, we can just check ignorecase literals
+                if not any(literal.lower() in buf_lower for literal in literals):
+                    continue
+                matches = pattern.findall(buf)
+                if matches:
+                    scores["Browser"] += len(matches)
 
     # 3. WSH score
     for category, pattern_list in wsh_compiled_patterns.items():
         for literals, pattern in pattern_list:
-            if not any(literal.lower() in buf.lower() for literal in literals):
+            if not any(literal.lower() in buf_lower for literal in literals):
                 continue
             matches = pattern.findall(buf)
             if matches:
@@ -670,7 +769,7 @@ def javascript_runtime_analyze(f):
     obf_detected = False
     for category, pattern_list in obfuscation_compiled_patterns.items():
         for literals, pattern in pattern_list:
-            if not any(literal.lower() in buf.lower() for literal in literals):
+            if not any(literal.lower() in buf_lower for literal in literals):
                 continue
             if pattern.search(buf):
                 obf_detected = True
@@ -737,12 +836,19 @@ def javascript(f):
     if buf.startswith((b"PK\x03\x04", b"MZ", b"\x7fELF", b"Rar!", b"7z\xbc\xaf\x27\x1c", b"\xd0\xcf\x11\xe0")):
         return
 
-    analysis = javascript_runtime_analyze(f)
+    # Text, not a binary that happens to contain a few of the strings below.
+    if b"\x00" in buf[:4096]:
+        return
+
+    analysis = javascript_runtime_analyze(f, include_browser=False)
     js_score = 0
     obf = False
 
     if analysis:
-        js_score = sum(analysis.get("scores", {}).values())
+        # Browser patterns are common English words (window, history,
+        # cookie...), so they are not evidence of a script on their own.
+        scores = analysis.get("scores", {})
+        js_score = scores.get("NodeJS", 0) + scores.get("WSH", 0)
         obf = analysis.get("obfuscation_detected")
 
     JS_STRS = [
@@ -898,12 +1004,16 @@ def identify(f, check_shellcode: bool = False):
         return None
 
     if f.filename:
+        filename = f.filename.lower()
         for package, extensions in file_extensions.items():
-            if f.filename.endswith(extensions) and not f.header.startswith(b"MZ"):
-                if package == "js":
-                    analysis = javascript_runtime_analyze(f)
-                    if analysis.get("target_environment") == "NodeJS" and analysis.get("confidence") in ("High", "Moderate"):
-                        return "nodejs"
+            if filename.endswith(extensions) and not f.header.startswith(b"MZ"):
+                # .jse is encoded JScript, which only wscript can run.
+                if package in ("js", "nodejs") and not filename.endswith(b".jse"):
+                    runtime = bun_deno(f)
+                    if runtime:
+                        return runtime
+                if package == "js" and filename.endswith(b".js") and nodejs(f):
+                    return "nodejs"
                 return package
 
     for identifier in identifiers_special:
@@ -959,9 +1069,10 @@ identifiers = [
     hta,
     autoit,
     powershell,
+    bun_deno,
     nodejs,
-    javascript,
     visualbasic,
+    javascript,
     android,
     java,
     wsf,
