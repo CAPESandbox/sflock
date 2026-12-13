@@ -106,7 +106,7 @@ def test_nodejs_literal_prefilter():
     or that pattern is silently disabled."""
     samples = {
         rb"^#!.*\bnode\b": b"#!/usr/bin/env node\n",
-        rb"['\"]node:[a-zA-Z\/]+['\"]": b"import fs from 'node:fs'",
+        rb"['\"]node:[a-zA-Z_\/]+['\"]": b"import fs from 'node:fs'",
         rb"\bprocess\.(env|argv|cwd|exit|platform|versions|nextTick)\b": b"process.env",
         rb"\bglobal\.(?!\.)": b"global.foo",
         rb"\bBuffer\.(from|alloc|allocUnsafe|concat)\b": b"Buffer.from",
@@ -201,6 +201,14 @@ def test_runtime_patterns_have_no_control_bytes():
         for pattern_list in table.values():
             for _, pattern in pattern_list:
                 assert not re.search(rb"[\x00-\x08\x0b-\x1f]", pattern), pattern
+    extra_patterns = [
+        ident_mod._WSH_ACTIVEX_RE.pattern,
+        ident_mod._JS_SHEBANG_RE.pattern,
+        *ident_mod.autoit_patterns.values(),
+        *(p.pattern for _, _, api, _, imp in ident_mod.bun_deno_patterns for p in (api, imp)),
+    ]
+    for pattern in extra_patterns:
+        assert not re.search(rb"[\x00-\x08\x0b-\x1f]", pattern), pattern
 
 
 def test_runtime_scores():
@@ -241,7 +249,21 @@ def test_identify_js_runtime():
     # Only a JS runtime runs these, whatever the content.
     esm = b"const r = await fetch('https://example.com/c2'); eval(await r.text());"
     assert identify(File(contents=esm, filename=b"a.mjs")) == "nodejs"
-    assert identify(File(contents=esm, filename=b"a.cjs")) == "nodejs"
+    # Node builtins with underscores (e.g. node:child_process, node:worker_threads).
+    node_cp_member = b"const cp = require('node:child_process'); cp.execSync('whoami');"
+    node_cp_bare = b"const { execSync } = require('node:child_process'); execSync('whoami');"
+    node_workers = b"import { Worker } from 'node:worker_threads'; new Worker('./w.js');"
+    for sample in (node_cp_member, node_cp_bare, node_workers):
+        assert identify(File(contents=sample, filename=b"a.js")) == "nodejs"
+        assert identify(File(contents=sample)) == "nodejs"
+    # Node dropper importing node:child_process with an embedded WSH string.
+    node_cp_dropper = node_cp_bare + b" \"new ActiveXObject('WScript.Shell').Run('calc')\""
+    assert identify(File(contents=node_cp_dropper, filename=b"a.js")) == "nodejs"
+    # Uppercase JS runtime extensions follow the same extension rules.
+    assert identify(File(contents=NODE_JS, filename=b"A.JS")) == "nodejs"
+    assert identify(File(contents=esm, filename=b"A.MJS")) == "nodejs"
+    assert identify(File(contents=esm, filename=b"A.CJS")) == "nodejs"
+    assert identify(File(contents=NODE_JS, filename=b"A.JSE")) == "js"
 
 
 # WSH objects hidden from the literal markers; one Node-looking API each.
@@ -271,13 +293,27 @@ def test_identify_bun_deno():
     assert identify(File(contents=BUN_JS, filename=b"a.mjs")) == "bun"
     assert identify(File(contents=BUN_JS)) == "bun"
     assert identify(File(contents=b"import { $ } from 'bun'; await $`whoami`; Bun.exit(0);")) == "bun"
+    assert identify(File(contents=b"const ffi = await import('bun:ffi');")) == "bun"
+    assert identify(File(contents=b"import 'bun:sqlite';")) == "bun"
+    assert identify(File(contents=b"globalThis.Bun.spawn(['cmd']); globalThis.Bun.write('a', 'b');")) == "bun"
+    assert identify(File(contents=b"foo.Bun.spawn(['cmd']); foo.Bun.write('a', 'b');")) != "bun"
     assert identify(File(contents=DENO_TS, filename=b"a.ts")) == "deno"
     assert identify(File(contents=DENO_TS, filename=b"a.js")) == "deno"
     assert identify(File(contents=b"import x from 'jsr:@std/fs'; Deno.exit(0);")) == "deno"
-    # A Node library that only feature-checks for the other runtimes.
+    assert identify(File(contents=b"import 'jsr:@std/dotenv/load';")) == "deno"
+    assert identify(File(contents=b"await import('jsr:@std/fs@^1.0.0');")) == "deno"
+    # Non-import jsr: references must not classify as Deno.
+    assert identify(File(contents=b'{"imports": {"@std/fs": "jsr:@std/fs"}}', filename=b"deno.json")) != "deno"
+    assert identify(File(contents=b"const doc = \"use 'jsr:@std/fs'\";", filename=b"a.js")) == "js"
+    # Explicit shebangs take precedence over runtime API heuristics.
+    assert identify(File(contents=b"#!/usr/bin/env bun\n" + NODE_JS)) == "bun"
+    assert identify(File(contents=b"#!/usr/bin/env -S deno run --allow-all\n" + NODE_JS)) == "deno"
+    assert identify(File(contents=b"#!/usr/bin/env node\n" + BUN_JS, filename=b"a.js")) == "nodejs"
+    assert identify(File(contents=b"#!/usr/bin/env node\n" + DENO_TS)) == "nodejs"
+    # A Node library that only feature-checks or reads basic host info for other runtimes.
     detect = (
-        b"if (typeof Deno !== 'undefined') p = [Deno.build.os, Deno.build.arch, Deno.version.deno];\n"
-        b"if (typeof Bun !== 'undefined') p = [Bun.version];\n"
+        b"if (typeof Deno !== 'undefined') p = [Deno.build.os, Deno.build.arch, Deno.version.deno, Deno.env, Deno.noColor];\n"
+        b"if (typeof Bun !== 'undefined') p = [Bun.version, Bun.revision, Bun.env, Bun.argv];\n"
     )
     assert identify(File(contents=detect + NODE_JS, filename=b"a.js")) == "nodejs"
     assert identify(File(contents=detect + NODE_JS)) == "nodejs"
@@ -289,6 +325,20 @@ def test_identify_jscript_not_nodejs():
         assert identify(File(contents=sample)) == "js"
     # Encoded JScript is wscript-only, whatever the decoded text looks like.
     assert identify(File(contents=NODE_JS, filename=b"a.jse")) == "js"
+    # ActiveXObject with extra whitespace or without `new` still marks WSH.
+    for activex in (b"new  ActiveXObject('WScript.Shell')", b"ActiveXObject('WScript.Shell')"):
+        sample = activex + b"; function exec(c){} function spawn(c){} exec('a'); spawn('b');"
+        assert identify(File(contents=sample, filename=b"a.js")) == "js"
+    # Extensionless VBScript using WScript stays vbs rather than shifting to js.
+    vbs = (
+        b"Dim sh\n"
+        b'Set sh = WScript.CreateObject("WScript.Shell")\n'
+        b"If 1 Then\n"
+        b"End If\n"
+        b"Public Sub run()\n"
+        b"End Sub\n"
+    )
+    assert identify(File(contents=vbs)) == "vbs"
 
 
 def test_identify_text_and_binary_not_js():
