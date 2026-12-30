@@ -54,29 +54,25 @@ To run sflock with native unpackers on Linux `aarch64` (kernel 5.13+ with Landlo
 and seccomp enabled), recompile `zipjail` as a static `aarch64` binary and replace
 `zipjail.elf`.
 
-1. Build a static `aarch64` `zipjail` binary:
+1. Build a static `aarch64` `zipjail` binary from the included `zipjail/` directory:
 
    **On a Linux ARM64 host:**
    ```bash
-   git clone https://github.com/doomedraven/tracy.git
-   cd tracy/src/zipjail
-   make
+   make -C zipjail
    ```
 
    **Or via Docker (e.g., from macOS Apple Silicon or an x86_64 host):**
    ```bash
-   git clone https://github.com/doomedraven/tracy.git
-   cd tracy/src/zipjail
-   make docker-build-arm64
+   make -C zipjail docker-build-arm64
    # Optional: verify Landlock + seccomp sandbox tests
-   make docker-test-arm64
+   make -C zipjail docker-test-arm64
    ```
 
 2. Deploy the compiled binary into sflock:
 
    **Into a local sflock checkout (before installing):**
    ```bash
-   cp /path/to/tracy/src/zipjail/zipjail sflock/data/zipjail.elf
+   cp zipjail/zipjail sflock/data/zipjail.elf
    chmod +x sflock/data/zipjail.elf
    pip install .
    ```
@@ -84,7 +80,7 @@ and seccomp enabled), recompile `zipjail` as a static `aarch64` binary and repla
    **Or into an existing sflock installation:**
    ```bash
    ZIPJAIL_DST="$(python3 -c 'from sflock.misc import data_file; print(data_file("zipjail.elf"))')"
-   cp /path/to/tracy/src/zipjail/zipjail "$ZIPJAIL_DST"
+   cp zipjail/zipjail "$ZIPJAIL_DST"
    chmod +x "$ZIPJAIL_DST"
    ```
 
@@ -132,7 +128,7 @@ extension, native tools (i.e., *.7z*, *.ace*, *.cab*, *.daa*, *.gzip*, *.iso*,
 SFlock therefore wraps execution of the native tools in [zipjail][], a
 usermode sandbox written exactly for this purpose.
 
-[zipjail]: https://github.com/doomedraven/tracy/tree/main/src/zipjail
+[zipjail]: zipjail/
 
 Documentation
 =============
