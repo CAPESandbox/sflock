@@ -46,15 +46,56 @@ Or in a virtualenv environment.
 (venv)$ pip install -U "sflock2[linux]"
 ```
 
-On Windows:
-```bash
-> pip install -U "sflock2[windows]"
-```
+Installation (Linux ARM64 / aarch64)
+====================================
 
-Or in a virtualenv environment.
-```bash
-(venv)> pip install -U "sflock2[windows]"
-```
+By default, sflock ships a prebuilt `x86_64` `zipjail` binary (`sflock/data/zipjail.elf`).
+To run sflock with native unpackers on Linux `aarch64` (kernel 5.13+ with Landlock LSM
+and seccomp enabled), recompile `zipjail` as a static `aarch64` binary and replace
+`zipjail.elf`.
+
+1. Build a static `aarch64` `zipjail` binary:
+
+   **On a Linux ARM64 host:**
+   ```bash
+   git clone https://github.com/doomedraven/tracy.git
+   cd tracy/src/zipjail
+   make
+   ```
+
+   **Or via Docker (e.g., from macOS Apple Silicon or an x86_64 host):**
+   ```bash
+   git clone https://github.com/doomedraven/tracy.git
+   cd tracy/src/zipjail
+   make docker-build-arm64
+   # Optional: verify Landlock + seccomp sandbox tests
+   make docker-test-arm64
+   ```
+
+2. Deploy the compiled binary into sflock:
+
+   **Into a local sflock checkout (before installing):**
+   ```bash
+   cp /path/to/tracy/src/zipjail/zipjail sflock/data/zipjail.elf
+   chmod +x sflock/data/zipjail.elf
+   pip install .
+   ```
+
+   **Or into an existing sflock installation:**
+   ```bash
+   ZIPJAIL_DST="$(python3 -c 'from sflock.misc import data_file; print(data_file("zipjail.elf"))')"
+   cp /path/to/tracy/src/zipjail/zipjail "$ZIPJAIL_DST"
+   chmod +x "$ZIPJAIL_DST"
+   ```
+
+3. Verify the deployed binary:
+   ```bash
+   file "$ZIPJAIL_DST"
+   # Expected: ELF 64-bit LSB executable, ARM aarch64, ..., statically linked
+   ```
+
+Note: `.daa` extraction relies on the bundled `x86_64` `poweriso` binary and is not
+supported natively on ARM64.
 
 
 Supported archives
@@ -91,7 +132,7 @@ extension, native tools (i.e., *.7z*, *.ace*, *.cab*, *.daa*, *.gzip*, *.iso*,
 SFlock therefore wraps execution of the native tools in [zipjail][], a
 usermode sandbox written exactly for this purpose.
 
-[zipjail]: https://github.com/jbremer/tracy/tree/master/src/zipjail
+[zipjail]: https://github.com/doomedraven/tracy/tree/main/src/zipjail
 
 Documentation
 =============
