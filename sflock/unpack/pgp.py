@@ -42,9 +42,8 @@ class PGP(Unpacker):
         else:
             filepath = self.temp_path()
             temporary = True
-        # ToDo
-        # locked system call occurred during sandboxing!\nip=0x7f9d2bc0fa97 sp=0x7ffdcb8d5eb8 abi=0 nr=102 syscall=getuid
-        # ret = self.zipjail(filepath, dirpath, "-o", os.path.join(dirpath, "extracted"), "--passphrase=%s" % (password or ""), filepath)
+        # gpg uses linkat() for dotlock files and AF_UNIX sockets for gpg-agent,
+        # both of which are blocked by zipjail's seccomp policy.
         p = None
         try:
             p = subprocess.Popen(

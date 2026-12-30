@@ -24,13 +24,13 @@ unpackers that require native tooling support on non-Linux platforms.
 On Ubuntu/Debian-like systems, the following packages are required:
 
 ```bash
-$ sudo apt-get install rar cabextract lzip libjpeg8-dev zlib1g-dev zpaq gnupg
+$ sudo apt-get install libmagic1 zpaq gnupg
 ```
 
 On macOS, the following packages can be installed with Homebrew:
 
 ```bash
-$ brew install rar unar cabextract lzip jpeg zlib zpaq gnupg
+$ brew install libmagic zpaq gnupg
 ```
 
 Installation of sflock itself may be done as follows.

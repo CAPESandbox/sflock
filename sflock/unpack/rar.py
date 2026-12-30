@@ -6,11 +6,14 @@
 import os
 
 from sflock.abstracts import Unpacker
+from sflock.misc import data_file
+
+zip7_binary = data_file(b"7zz.elf")
 
 
 class RarFile(Unpacker):
     name = "rarfile"
-    exe = "/usr/bin/rar"
+    exe = zip7_binary
     exts = b".rar"
     magic = "RAR archive"
 
@@ -24,7 +27,7 @@ class RarFile(Unpacker):
             filepath = self.temp_path()
             temporary = True
 
-        ret = self.zipjail(filepath, dirpath, "x", "-mt1", "-p%s" % (password or "-"), filepath, dirpath)
+        ret = self.zipjail(filepath, dirpath, "x", "-mmt=off", "-p%s" % (password or ""), "-o%s" % dirpath, filepath)
         if not ret:
             return []
 
