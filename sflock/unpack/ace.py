@@ -3,40 +3,57 @@
 # This file is part of SFlock - http://www.sflock.org/.
 # See the file 'docs/LICENSE.txt' for copying permission.
 
+import io
 import os
 
-from sflock.abstracts import Unpacker
+import acefile
+
+from sflock.abstracts import File, Unpacker
+from sflock.config import MAX_TOTAL_SIZE
 
 
 class AceFile(Unpacker):
     name = "acefile"
-    exe = "/usr/bin/unace"
     exts = b".ace"
     magic = "ACE archive"
 
+    def supported(self):
+        return True
+
     def unpack(self, password=None, duplicates=None):
-        dirpath = self.mkdtemp()
-        original_path = self.f.filepath
-        if self.f.filepath:
-            if not self.f.filepath.endswith(b".ace"):
-                os.rename(self.f.filepath, self.f.filepath + b".ace")
-                self.f.filepath = self.f.filepath + b".ace"
-            filepath = os.path.abspath(self.f.filepath)
-            temporary = False
-        else:
-            filepath = self.temp_path(b".ace")
-            temporary = True
+        entries, total_size = [], 0
+        pwd = password.decode("utf-8", "surrogateescape") if isinstance(password, bytes) else password
+        source = os.fsdecode(self.f.filepath) if self.f.filepath else io.BytesIO(self.f.contents)
 
-        ret = self.zipjail(filepath, dirpath, "x", filepath, dirpath + os.sep)
+        try:
+            with acefile.open(source) as archive:
+                for member in archive:
+                    if member.is_dir() or member.size < 0:
+                        continue
 
-        if temporary:
-            os.unlink(filepath)
+                    if total_size + member.size >= MAX_TOTAL_SIZE:
+                        self.f.error = "files_too_large"
+                        return []
 
-        if original_path != self.f.filepath:
-            os.rename(self.f.filepath, original_path)
-            self.f.filepath = original_path
+                    contents = archive.read(member, pwd=pwd)
+                    total_size += len(contents)
+                    if total_size >= MAX_TOTAL_SIZE:
+                        self.f.error = "files_too_large"
+                        return []
 
-        if not ret:
+                    try:
+                        relapath = member.filename.encode("utf-8", "surrogateescape")
+                    except UnicodeEncodeError:
+                        relapath = member.filename.encode("utf-8", "replace")
+
+                    entries.append(File(relapath=relapath, contents=contents, password=password))
+        except (acefile.AceError, OSError, EOFError) as e:
+            self.f.mode = "failed"
+            self.f.error = e
             return []
 
-        return self.process_directory(dirpath, duplicates)
+        if not entries:
+            self.f.mode = "failed"
+            self.f.error = "no files extracted"
+
+        return self.process(entries, duplicates, password)

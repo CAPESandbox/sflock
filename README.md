@@ -24,7 +24,7 @@ unpackers that require native tooling support on non-Linux platforms.
 On Ubuntu/Debian-like systems, the following packages are required:
 
 ```bash
-$ sudo apt-get install rar unace-nonfree cabextract lzip libjpeg8-dev zlib1g-dev zpaq gnupg
+$ sudo apt-get install rar cabextract lzip libjpeg8-dev zlib1g-dev zpaq gnupg
 ```
 
 On macOS, the following packages can be installed with Homebrew:
