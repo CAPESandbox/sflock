@@ -11,7 +11,7 @@ runs:
     - name: Install dependencies
       if: ${{ runner.os == 'Linux' }}
       shell: bash
-      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full libxml2-dev libxslt-dev python3-dev libgeoip-dev ssdeep libfuzzy-dev zpaq rar cabextract lzip libjpeg8-dev zlib1g-dev gnupg
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-dev libxslt-dev python3-dev libgeoip-dev ssdeep libfuzzy-dev zpaq rar cabextract lzip libjpeg8-dev zlib1g-dev gnupg
 
     - name: Install uv and Python ${{ inputs.python-version }}
       uses: astral-sh/setup-uv@v10.2.0
