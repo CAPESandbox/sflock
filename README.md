@@ -1,9 +1,9 @@
 # sflock
 
-![example workflow](https://github.com/doomedraven/sflock/actions/workflows/test.yml/badge.svg)
+![Tests](https://github.com/CAPESandbox/sflock/actions/workflows/test.yml/badge.svg)
 
 Sample staging &amp; detonation utility to be used as unpacking engine for
-other analysis tools. Since version 0.3.14 sflock is compatible with Python >= 3.6
+other analysis tools. Since version 0.3.14 sflock is compatible with Python >= 3.10
 
 Birds tend to move around in flocks, therefore the sflock utility can digest a
 flock of samples, but also inverse flocks, i.e., sflock unpacks various

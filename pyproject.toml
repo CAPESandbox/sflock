@@ -30,8 +30,6 @@ sflock = "sflock.main:main"
 
 [dependency-groups]
 dev = [
-    "codecov",
-    "mock>=5.1.0",
     "pytest>=8.3.4",
     "pytest-cov",
 ]
