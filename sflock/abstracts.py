@@ -69,15 +69,23 @@ class Unpacker(object):
             self.f.error = "files_too_large"
             return False
 
-        if b"Detected potential out-of-path arbitrary overwrite!" in err:
-            self.f.error = "directory_traversal"
+        if return_code == 124 or b"zipjail: timed out" in err:
+            self.f.error = "timeout"
             return False
 
-        if b"Blocked system call" in err and b"syscall=symlink" in err:
-            self.f.error = "malicious_symlink"
+        if b"zipjail: blocked system call" in err:
+            self.f.error = "sandbox_violation"
             return False
 
-        return not return_code
+        if return_code in (64, 125) or b"zipjail: Landlock is unavailable" in err:
+            self.f.error = "sandbox_error"
+            return False
+
+        # Landlock enforces filesystem confinement in the kernel (returning EACCES
+        # to the child on out-of-tree writes). Normal child exit codes (< 126, e.g.
+        # 7zz returning 2 on corrupt archives) still let process_directory() classify
+        # the result as failed/partial, matching the prior zipjail contract.
+        return return_code < 126
 
     def handles(self):
         if self.f.filename and self.f.filename.lower().endswith(self.exts):

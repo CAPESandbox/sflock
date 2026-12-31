@@ -23,3 +23,18 @@ jobs:
 
       - name: Run unit tests
         run: uv run --locked python -m pytest tests/
+
+  zipjail-sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+
+      - name: Install multilib toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+
+      - name: Build zipjail and run Landlock + seccomp violation tests
+        run: |
+          make -C zipjail clean default
+          make -C zipjail/tests clean sandbox

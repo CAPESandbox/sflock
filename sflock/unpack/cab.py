@@ -6,11 +6,14 @@
 import os
 
 from sflock.abstracts import Unpacker
+from sflock.misc import data_file
+
+zip7_binary = data_file(b"7zz.elf")
 
 
 class CabFile(Unpacker):
     name = "cabfile"
-    exe = "/usr/bin/cabextract"
+    exe = zip7_binary
     exts = b".cab"
     magic = "Microsoft Cabinet archive"
 
@@ -24,7 +27,7 @@ class CabFile(Unpacker):
             filepath = self.temp_path(".cab")
             temporary = True
 
-        ret = self.zipjail(filepath, dirpath, "-d%s" % dirpath, filepath)
+        ret = self.zipjail(filepath, dirpath, "x", "-mmt=off", "-o%s" % dirpath, filepath)
         if not ret:
             return []
 
