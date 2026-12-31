@@ -28,9 +28,10 @@
 
 #define CHECK(cond, msg) do { \
     if (!(cond)) { \
-        fprintf(stderr, "FAIL: %s (errno=%d: %s)\n", msg, errno, strerror(errno)); \
+        fprintf(stderr, "  FAIL: %s (errno=%d: %s)\n", msg, errno, strerror(errno)); \
         return 1; \
     } \
+    printf("  PASS: %s\n", msg); \
 } while (0)
 
 static const char *g_workdir;

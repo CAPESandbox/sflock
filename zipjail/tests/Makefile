@@ -50,20 +50,25 @@ sandbox: $(SANDBOX_BINS)
 		for mode in symlink link mknod ptrace memfd unshare; do \
 			! ../zipjail $(INPUT) $(OUTDIR) --alarm=5 -- $$bin $(WORKDIR) $(OUTDIR) $(INPUT) $$mode 2>/tmp/zj.err; \
 			grep -q "blocked system call (SIGSYS)" /tmp/zj.err; \
+			echo "  PASS: $$mode blocked (SIGSYS)"; \
 		done; \
 		if [ "$$bin" = "./test_sandbox-x64.out" ] && ( [ "$(ARCH)" = "x86_64" ] || [ "$(ARCH)" = "amd64" ] ); then \
 			! ../zipjail $(INPUT) $(OUTDIR) --alarm=5 -- $$bin $(WORKDIR) $(OUTDIR) $(INPUT) x32 2>/tmp/zj.err; \
 			grep -q "blocked system call (SIGSYS)" /tmp/zj.err; \
+			echo "  PASS: x32 syscall blocked (SIGSYS)"; \
 		fi; \
 		rm -rf $(OUTDIR) && mkdir -p $(OUTDIR); \
 		! ../zipjail $(INPUT) $(OUTDIR) --alarm=5 --write=65536 -- $$bin $(WORKDIR) $(OUTDIR) $(INPUT) singlefile 2>/tmp/zj.err; \
 		grep -q "Excessive writing caused incomplete unpacking!" /tmp/zj.err; \
+		echo "  PASS: singlefile write limit enforced (RLIMIT_FSIZE)"; \
 		rm -rf $(OUTDIR) && mkdir -p $(OUTDIR); \
 		! ../zipjail $(INPUT) $(OUTDIR) --alarm=5 --write=65536 -- $$bin $(WORKDIR) $(OUTDIR) $(INPUT) multifile 2>/tmp/zj.err; \
 		grep -q "Excessive writing caused incomplete unpacking!" /tmp/zj.err; \
+		echo "  PASS: multifile write limit enforced (dir monitor)"; \
 		set +e; ../zipjail $(INPUT) $(OUTDIR) --alarm=1 -- $$bin $(WORKDIR) $(OUTDIR) $(INPUT) sleep 2>/tmp/zj.err; rc=$$?; set -e; \
 		test "$$rc" -eq 124; \
 		grep -q "timed out" /tmp/zj.err; \
+		echo "  PASS: timeout enforced (rc=124)"; \
 	done; \
 	rm -rf $(WORKDIR) $(OUTDIR) $(INPUT) /tmp/zj.err
 
