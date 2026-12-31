@@ -61,6 +61,10 @@
 #define LANDLOCK_ACCESS_FS_TRUNCATE (1ULL << 14)
 #endif
 
+#ifndef LANDLOCK_ACCESS_FS_IOCTL_DEV
+#define LANDLOCK_ACCESS_FS_IOCTL_DEV (1ULL << 15)
+#endif
+
 #ifndef LANDLOCK_ACCESS_NET_BIND_TCP
 #define LANDLOCK_ACCESS_NET_BIND_TCP (1ULL << 0)
 #endif
@@ -68,6 +72,22 @@
 #ifndef LANDLOCK_ACCESS_NET_CONNECT_TCP
 #define LANDLOCK_ACCESS_NET_CONNECT_TCP (1ULL << 1)
 #endif
+
+#ifndef LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+#define LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET (1ULL << 0)
+#endif
+
+#ifndef LANDLOCK_SCOPE_SIGNAL
+#define LANDLOCK_SCOPE_SIGNAL (1ULL << 1)
+#endif
+
+/* ABI-compatible ruleset attr supporting Landlock ABI v1..v6 regardless of
+ * installed kernel headers. */
+struct zipjail_landlock_ruleset_attr {
+    uint64_t handled_access_fs;
+    uint64_t handled_access_net;
+    uint64_t scoped;
+};
 
 #ifndef SECCOMP_RET_KILL_PROCESS
 #define SECCOMP_RET_KILL_PROCESS SECCOMP_RET_KILL
@@ -99,7 +119,7 @@ static int g_verbose;
 static uint64_t g_max_write = 1024ULL * 1024ULL * 1024ULL; /* 1 GiB */
 
 static long sys_landlock_create_ruleset(
-    const struct landlock_ruleset_attr *attr, size_t size, uint32_t flags)
+    const void *attr, size_t size, uint32_t flags)
 {
     return syscall(__NR_landlock_create_ruleset, attr, size, flags);
 }
@@ -220,21 +240,28 @@ static int apply_landlock(const char *filepath, const char *dirpath,
     if (abi >= 3) {
         handled_fs |= LANDLOCK_ACCESS_FS_TRUNCATE;
     }
+    if (abi >= 5) {
+        handled_fs |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
+    }
 
-    struct landlock_ruleset_attr attr;
+    struct zipjail_landlock_ruleset_attr attr;
     memset(&attr, 0, sizeof(attr));
     attr.handled_access_fs = handled_fs;
 
-    size_t attr_size = offsetof(struct landlock_ruleset_attr, handled_access_fs) +
+    size_t attr_size = offsetof(struct zipjail_landlock_ruleset_attr, handled_access_fs) +
         sizeof(attr.handled_access_fs);
-#ifdef LANDLOCK_ACCESS_NET_BIND_TCP
     if (abi >= 4) {
         attr.handled_access_net =
             LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
-        attr_size = offsetof(struct landlock_ruleset_attr, handled_access_net) +
+        attr_size = offsetof(struct zipjail_landlock_ruleset_attr, handled_access_net) +
             sizeof(attr.handled_access_net);
     }
-#endif
+    if (abi >= 6) {
+        attr.scoped =
+            LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL;
+        attr_size = offsetof(struct zipjail_landlock_ruleset_attr, scoped) +
+            sizeof(attr.scoped);
+    }
 
     int ruleset_fd = (int)sys_landlock_create_ruleset(&attr, attr_size, 0);
     if (ruleset_fd < 0) {
